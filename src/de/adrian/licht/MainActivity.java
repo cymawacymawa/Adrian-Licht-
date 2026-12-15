@@ -28,7 +28,7 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
-public class MainActivity extends Activity {
+public class MainActivity extends Activity implements android.hardware.SensorEventListener {
 
     private static final int BG = Color.parseColor("#12142A");
     private static final int CARD = Color.parseColor("#1E2140");
@@ -41,6 +41,11 @@ public class MainActivity extends Activity {
     private TextView updateLink;
     private TextView updateButton;
     private ChillVideo chillVideo;
+    private android.hardware.SensorManager sensorManager;
+    private ShakeDetector testDetector;
+    private android.widget.ProgressBar shakeMeter;
+    private TextView shakeMeterLabel;
+    private long detectedUntil = 0;
     private Updater.Release pendingRelease;
     private boolean checking = false;
 
@@ -58,6 +63,8 @@ public class MainActivity extends Activity {
         getWindow().setNavigationBarColor(BG);
         Torch.init(this);
         cameraManager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+        sensorManager = (android.hardware.SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        testDetector = new ShakeDetector(Prefs.THRESHOLDS[Prefs.sensitivity(this)]);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -217,11 +224,25 @@ public class MainActivity extends Activity {
             public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
                 sensLabel.setText("Empfindlichkeit: " + Prefs.SENS_LABELS[p]);
                 if (fromUser) Prefs.get(MainActivity.this).edit().putInt(Prefs.KEY_SENS, p).apply();
+                if (testDetector != null) testDetector.setThreshold(Prefs.THRESHOLDS[p]);
             }
             @Override public void onStartTrackingTouch(SeekBar s) {}
             @Override public void onStopTrackingTouch(SeekBar s) {}
         });
         card.addView(sens, match());
+
+        shakeMeterLabel = new TextView(this);
+        shakeMeterLabel.setTextColor(Color.parseColor("#C8CBEF"));
+        shakeMeterLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        shakeMeterLabel.setPadding(0, dp(18), 0, dp(6));
+        shakeMeterLabel.setText("Schüttel-Test: schüttel mal!");
+        card.addView(shakeMeterLabel, match());
+
+        shakeMeter = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        shakeMeter.setMax(100);
+        shakeMeter.setProgressTintList(android.content.res.ColorStateList.valueOf(YELLOW));
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10));
+        card.addView(shakeMeter, mp);
 
         root.addView(card, match());
 
@@ -438,6 +459,7 @@ public class MainActivity extends Activity {
         }
         updateButton();
         if (chillVideo != null) chillVideo.resume();
+        ShakeDetector.register(sensorManager, this);
         if (pendingRelease != null && (Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls())) {
             startInstall(pendingRelease);
         }
@@ -447,8 +469,40 @@ public class MainActivity extends Activity {
     protected void onPause() {
         if (cameraManager != null) cameraManager.unregisterTorchCallback(torchCallback);
         if (chillVideo != null) chillVideo.pause();
+        if (sensorManager != null) sensorManager.unregisterListener(this);
         super.onPause();
     }
+
+    // ---------- Schüttel-Test (nur Anzeige – das Umschalten macht der Hintergrund-Dienst) ----------
+
+    @Override
+    public void onSensorChanged(android.hardware.SensorEvent e) {
+        boolean shake = testDetector.onEvent(e);
+        long now = android.os.SystemClock.uptimeMillis();
+        if (shake) {
+            detectedUntil = now + 1200;
+            shakeMeter.setProgress(100);
+            shakeMeterLabel.setText("✔ Schütteln erkannt!");
+            shakeMeterLabel.setTextColor(YELLOW);
+            if (!Prefs.shakeEnabled(this)) {
+                // Dienst ist aus -> wenigstens hier in der App umschalten
+                if (Torch.toggle(this)) Buzz.forTorch(this, Torch.isOn());
+                updateButton();
+            }
+            return;
+        }
+        if (now < detectedUntil) return;
+        if (e.sensor.getType() != android.hardware.Sensor.TYPE_ACCELEROMETER) return;
+        int target = Math.round(testDetector.progress() * 100);
+        int cur = shakeMeter.getProgress();
+        // schnell hoch, langsam runter – damit man es gut sieht
+        shakeMeter.setProgress(target > cur ? target : Math.max(target, cur - 4));
+        shakeMeterLabel.setText("Schüttel-Test: schüttel mal!");
+        shakeMeterLabel.setTextColor(Color.parseColor("#C8CBEF"));
+    }
+
+    @Override
+    public void onAccuracyChanged(android.hardware.Sensor sensor, int accuracy) {}
 
     private void updateButton() {
         boolean on = Torch.isOn();

@@ -16,7 +16,7 @@ final class Prefs {
      * Mindest-Beschleunigung pro Schüttel-Ausschlag in m/s² (ohne Schwerkraft),
      * Index = Empfindlichkeit (0 = schwer, 4 = sehr leicht).
      */
-    static final float[] THRESHOLDS = {20f, 16.5f, 14f, 12.5f, 11.5f};
+    static final float[] THRESHOLDS = {19f, 16f, 12.8f, 12f, 11.5f};
     static final String[] SENS_LABELS = {"Sehr fest", "Fest", "Normal", "Leicht", "Sehr leicht"};
 
     private Prefs() {}

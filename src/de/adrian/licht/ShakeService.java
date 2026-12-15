@@ -106,10 +106,7 @@ public class ShakeService extends Service implements SensorEventListener,
 
         if (sensorManager == null) {
             sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
-            Sensor acc = sensorManager != null ? sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) : null;
-            if (acc != null) {
-                sensorManager.registerListener(this, acc, SensorManager.SENSOR_DELAY_GAME /* ~50 Messungen pro Sekunde */);
-            }
+            ShakeDetector.register(sensorManager, this);
         }
         if (wakeLock == null) {
             PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
@@ -144,7 +141,7 @@ public class ShakeService extends Service implements SensorEventListener,
 
     @Override
     public void onSensorChanged(SensorEvent e) {
-        if (detector.onSample(e.values[0], e.values[1], e.values[2], SystemClock.elapsedRealtime())) {
+        if (detector.onEvent(e)) {
             if (Torch.toggle(this)) Buzz.forTorch(this, Torch.isOn());
         }
     }
