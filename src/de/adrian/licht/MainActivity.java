@@ -47,6 +47,8 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
     private TextView shakeMeterLabel;
     private long detectedUntil = 0;
     private TextView statsCount, statsNext, statsBadges, statsTitle;
+    private LinearLayout bgWarning;
+    private TextView techInfo;
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener prefWatch =
             new android.content.SharedPreferences.OnSharedPreferenceChangeListener() {
         @Override
@@ -149,6 +151,62 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
         bp.bottomMargin = dp(12);
         root.addView(bigButton, bp);
 
+        // ================= Hinweis: im Hintergrund erlauben =================
+        bgWarning = new LinearLayout(this);
+        bgWarning.setOrientation(LinearLayout.VERTICAL);
+        bgWarning.setPadding(dp(18), dp(14), dp(18), dp(16));
+        GradientDrawable warnBg = new GradientDrawable();
+        warnBg.setColor(Color.parseColor("#3A2A10"));
+        warnBg.setStroke(dp(1), Color.parseColor("#FFB300"));
+        warnBg.setCornerRadius(dp(18));
+        bgWarning.setBackground(warnBg);
+        TextView warnText = new TextView(this);
+        warnText.setTextColor(Color.parseColor("#FFE0A0"));
+        warnText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        warnText.setText("⚠️ Dein Handy darf Adrian Licht im Hintergrund noch stoppen – "
+                + "dann geht Schütteln irgendwann nicht mehr.");
+        bgWarning.addView(warnText, match());
+        TextView warnButton = pillButton("Im Hintergrund erlauben", Color.parseColor("#FFB300"),
+                Color.parseColor("#2A1E00"));
+        warnButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:" + getPackageName())));
+                } catch (Exception e) {
+                    openAppSettings();
+                }
+            }
+        });
+        LinearLayout.LayoutParams wbp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wbp.topMargin = dp(12);
+        bgWarning.addView(warnButton, wbp);
+        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wp.topMargin = dp(20);
+        root.addView(bgWarning, wp);
+
+        if (isSamsung()) {
+            LinearLayout samsungCard = section(root, "📱  Tipp für Samsung");
+            hint(samsungCard, "Samsung schickt Apps gern „schlafen“. Damit Schütteln immer klappt:\n"
+                    + "Einstellungen → Akku → Hintergrundnutzungslimits → „Nie schlafende Apps“ → "
+                    + "Adrian Licht hinzufügen.\n\n"
+                    + "Und: Einstellungen → Apps → Adrian Licht → Akku → „Nicht eingeschränkt“.");
+            TextView open = pillButton("App-Einstellungen öffnen", Color.parseColor("#4C5BD4"), Color.WHITE);
+            open.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    openAppSettings();
+                }
+            });
+            LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            op.topMargin = dp(10);
+            samsungCard.addView(open, op);
+        }
+
         // ================= Abschnitt: Schütteln =================
         LinearLayout shakeCard = section(root, "👋  Schütteln");
         addSwitch(shakeCard, "Schütteln aktiv", Prefs.shakeEnabled(this), new CompoundButton.OnCheckedChangeListener() {
@@ -158,6 +216,7 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
                 if (checked) ShakeService.start(MainActivity.this);
                 else ShakeService.stop(MainActivity.this);
                 updateStatus();
+                updateBackgroundWarning();
             }
         });
         addSlider(shakeCard, Prefs.THRESHOLDS.length - 1, Prefs.sensitivity(this), new SliderListener() {
@@ -278,6 +337,14 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
         status.setGravity(Gravity.CENTER);
         status.setPadding(0, dp(20), 0, 0);
         root.addView(status, match());
+
+        techInfo = new TextView(this);
+        techInfo.setTextColor(Color.parseColor("#5F6494"));
+        techInfo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        techInfo.setGravity(Gravity.CENTER);
+        techInfo.setPadding(0, dp(6), 0, 0);
+        techInfo.setText(techText());
+        root.addView(techInfo, match());
 
         updateButton = new TextView(this);
         updateButton.setText("🔄  Nach Updates suchen");
@@ -476,6 +543,7 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
         if (chillVideo != null) chillVideo.resume();
         ShakeDetector.register(sensorManager, this);
         Prefs.get(this).registerOnSharedPreferenceChangeListener(prefWatch);
+        updateBackgroundWarning();
         updateStats();
         updateStatus();
         if (pendingRelease != null && (Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls())) {
@@ -558,6 +626,52 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
         for (int i = 0; i < Stats.BADGES.length; i++) sb.append(i < r ? Stats.BADGES[i] : "🔒");
         statsBadges.setText(sb.toString());
         statsTitle.setText(r == 0 ? "Noch kein Erfolg – schüttel los!" : "Titel: " + Stats.TITLES[r - 1]);
+    }
+
+    // ---------- Hintergrund / Technik ----------
+
+    private boolean isSamsung() {
+        return "samsung".equalsIgnoreCase(Build.MANUFACTURER);
+    }
+
+    private void updateBackgroundWarning() {
+        if (bgWarning == null) return;
+        android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+        boolean free = pm == null || pm.isIgnoringBatteryOptimizations(getPackageName());
+        bgWarning.setVisibility(free || !Prefs.shakeEnabled(this) ? View.GONE : View.VISIBLE);
+    }
+
+    private void openAppSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private String techText() {
+        if (sensorManager == null) return "";
+        boolean wake = sensorManager.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER, true) != null;
+        android.hardware.Sensor prox = sensorManager.getDefaultSensor(android.hardware.Sensor.TYPE_PROXIMITY);
+        return "Technik: " + (wake ? "Spar-Sensor ✓" : "Standard-Sensor (braucht mehr Akku)")
+                + "  ·  Taschen-Sensor: " + (prox != null ? prox.getName() : "keiner")
+                + "  ·  " + Build.MANUFACTURER + " " + Build.MODEL;
+    }
+
+    private TextView pillButton(String text, int bg, int fg) {
+        TextView b = new TextView(this);
+        b.setText(text);
+        b.setTextColor(fg);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(14), dp(12), dp(14), dp(12));
+        b.setClickable(true);
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(bg);
+        d.setCornerRadius(dp(14));
+        b.setBackground(d);
+        return b;
     }
 
     // ---------- Bausteine für die Einstellungen ----------
