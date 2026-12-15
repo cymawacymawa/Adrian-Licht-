@@ -57,15 +57,13 @@ final class ShakeDetector {
     }
 
     /**
-     * Meldet Beschleunigungs- und (falls vorhanden) Schwerkraft-Sensor an:
-     * 50 Messungen pro Sekunde, sofort liefern statt sammeln.
+     * Für die Anzeige in der App: Beschleunigungssensor, ~30 Messungen pro Sekunde, sofort liefern.
+     * (Bewusst ohne Schwerkraft-Sensor – der nutzt meist das stromhungrige Gyroskop.)
      */
     static void register(SensorManager sm, SensorEventListener l) {
         if (sm == null) return;
         Sensor acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-        if (acc != null) sm.registerListener(l, acc, 20000, 0);
-        Sensor grav = sm.getDefaultSensor(Sensor.TYPE_GRAVITY);
-        if (grav != null) sm.registerListener(l, grav, 20000, 0);
+        if (acc != null) sm.registerListener(l, acc, 33_333, 0);
     }
 
     /** Verarbeitet ein Sensor-Ereignis. @return true, wenn ein Schütteln erkannt wurde. */

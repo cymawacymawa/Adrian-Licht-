@@ -36,8 +36,34 @@ public class ShakeService extends Service implements SensorEventListener,
     private ShakeDetector detector;
     private boolean sensing = false;
 
-    // Taschen-Schutz
-    private boolean pocketNear = false;
+    /** Messungen alle 33 ms (~30 pro Sekunde) – reicht für Schütteln bis 6x pro Sekunde. */
+    static final int SAMPLE_US = 33_333;
+    /**
+     * Messungen sammeln und gebündelt liefern: Der Prozessor wacht nur ~4x pro Sekunde kurz auf,
+     * statt dauerhaft wach zu bleiben. Kostet höchstens 0,25 s Verzögerung.
+     */
+    static final int BATCH_US = 250_000;
+    private boolean usingWakeupSensor = false;
+
+    // Taschen-Schutz: Annäherungssensor wird nur kurz eingeschaltet, wenn geschüttelt wurde
+    private Sensor proximity;
+    private boolean proxPending = false;
+    private PowerManager.WakeLock checkLock;
+    private final SensorEventListener proxListener = new SensorEventListener() {
+        @Override
+        public void onSensorChanged(SensorEvent e) {
+            if (!proxPending) return;
+            boolean near = e.values[0] < Math.min(3f, e.sensor.getMaximumRange());
+            finishPocketCheck(near);
+        }
+        @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+    };
+    private final Runnable proxTimeout = new Runnable() {
+        @Override
+        public void run() {
+            if (proxPending) finishPocketCheck(false);   // keine Antwort -> lieber umschalten
+        }
+    };
     // Akku-Schutz
     private boolean batteryLow = false;
     private final BroadcastReceiver batteryReceiver = new BroadcastReceiver() {
@@ -71,6 +97,7 @@ public class ShakeService extends Service implements SensorEventListener,
         public void onTorchModeChanged(String cameraId, boolean enabled) {
             if (enabled) scheduleAutoOff();
             else handler.removeCallbacks(autoOff);
+            updateWakeLock();
         }
     };
 
@@ -143,24 +170,83 @@ public class ShakeService extends Service implements SensorEventListener,
     private void startSensing() {
         if (sensing) return;
         if (sensorManager == null) sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
-        ShakeDetector.register(sensorManager, this);
-        Sensor prox = sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY);
-        if (prox != null) sensorManager.registerListener(this, prox, SensorManager.SENSOR_DELAY_NORMAL);
+        if (sensorManager == null) return;
+        // Bevorzugt die "Wake-up"-Variante: Sie weckt den Prozessor selbst, wenn Messungen da sind.
+        Sensor acc = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER, true);
+        usingWakeupSensor = acc != null;
+        if (acc != null) {
+            sensorManager.registerListener(this, acc, SAMPLE_US, BATCH_US);
+        } else {
+            acc = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+            if (acc != null) sensorManager.registerListener(this, acc, SAMPLE_US, 0);
+        }
+        proximity = sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY, true);
+        if (proximity == null) proximity = sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY);
+        sensing = true;
+        updateWakeLock();
+    }
+
+    private void stopSensing() {
+        if (!sensing) return;
+        if (sensorManager != null) {
+            sensorManager.unregisterListener(this);
+            sensorManager.unregisterListener(proxListener);
+        }
+        proxPending = false;
+        handler.removeCallbacks(proxTimeout);
+        sensing = false;
+        updateWakeLock();
+    }
+
+    /**
+     * Prozessor nur wach halten, wenn es nötig ist:
+     *  - das Handy hat keinen Wake-up-Sensor (sonst würde Schütteln bei Bildschirm aus verpasst), oder
+     *  - die Taschenlampe ist an (damit der Auto-Aus-Timer pünktlich ist; die Lampe braucht eh viel mehr Strom).
+     */
+    private void updateWakeLock() {
+        boolean need = sensing && (!usingWakeupSensor || Torch.isOn());
         if (wakeLock == null) {
             PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AdrianLicht:shake");
             wakeLock.setReferenceCounted(false);
         }
-        wakeLock.acquire();
-        sensing = true;
+        if (need && !wakeLock.isHeld()) wakeLock.acquire();
+        else if (!need && wakeLock.isHeld()) wakeLock.release();
     }
 
-    private void stopSensing() {
-        if (!sensing) return;
-        if (sensorManager != null) sensorManager.unregisterListener(this);
-        if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
-        pocketNear = false;
-        sensing = false;
+    /** Schütteln erkannt: ggf. erst kurz prüfen, ob das Handy in der Tasche steckt. */
+    private void onShake() {
+        if (Prefs.pocketGuard(this) && proximity != null) {
+            if (proxPending) return;
+            proxPending = true;
+            if (checkLock == null) {
+                PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                checkLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AdrianLicht:pocket");
+                checkLock.setReferenceCounted(false);
+            }
+            checkLock.acquire(1500);
+            // Beim Anmelden liefert der Sensor sofort seinen aktuellen Zustand
+            sensorManager.registerListener(proxListener, proximity, SensorManager.SENSOR_DELAY_FASTEST);
+            handler.postDelayed(proxTimeout, 400);
+        } else {
+            toggleFromShake();
+        }
+    }
+
+    private void finishPocketCheck(boolean near) {
+        proxPending = false;
+        handler.removeCallbacks(proxTimeout);
+        if (sensorManager != null) sensorManager.unregisterListener(proxListener);
+        if (!near) toggleFromShake();
+        if (checkLock != null && checkLock.isHeld()) checkLock.release();
+    }
+
+    private void toggleFromShake() {
+        if (Torch.toggle(this)) {
+            Feedback.onToggle(this, Torch.isOn());
+            int achieved = Stats.countShake(this);
+            if (achieved >= 0) notifyAchievement(achieved);
+        }
     }
 
     private void notifyAchievement(int i) {
@@ -243,18 +329,7 @@ public class ShakeService extends Service implements SensorEventListener,
 
     @Override
     public void onSensorChanged(SensorEvent e) {
-        if (e.sensor.getType() == Sensor.TYPE_PROXIMITY) {
-            // binäre Sensoren melden 0 (nah) oder ihren Maximalwert (fern)
-            pocketNear = e.values[0] < Math.min(3f, e.sensor.getMaximumRange());
-            return;
-        }
-        if (!detector.onEvent(e)) return;
-        if (pocketNear && Prefs.pocketGuard(this)) return;   // Handy steckt in der Tasche
-        if (Torch.toggle(this)) {
-            Feedback.onToggle(this, Torch.isOn());
-            int achieved = Stats.countShake(this);
-            if (achieved >= 0) notifyAchievement(achieved);
-        }
+        if (detector.onEvent(e)) onShake();
     }
 
     @Override
@@ -280,6 +355,7 @@ public class ShakeService extends Service implements SensorEventListener,
         try { unregisterReceiver(batteryReceiver); } catch (Exception ignored) {}
         if (cameraManager != null) cameraManager.unregisterTorchCallback(torchWatch);
         stopSensing();
+        if (checkLock != null && checkLock.isHeld()) checkLock.release();
         super.onDestroy();
     }
 
