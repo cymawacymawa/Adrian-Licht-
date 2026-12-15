@@ -1,0 +1,62 @@
+name: APK bauen und veröffentlichen
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Signatur-Schlüssel entschlüsseln
+        id: key
+        env:
+          KEYSTORE_PASSPHRASE: ${{ secrets.KEYSTORE_PASSPHRASE }}
+        run: |
+          if [ -z "$KEYSTORE_PASSPHRASE" ]; then
+            echo "::warning::Secret KEYSTORE_PASSPHRASE fehlt noch – es wird keine APK gebaut."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 300000 -in release.keystore.enc \
+            -out release.keystore -pass env:KEYSTORE_PASSPHRASE
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+
+      - name: Android SDK einrichten
+        if: steps.key.outputs.ok == 'true'
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;35.0.0" > /dev/null
+
+      - name: APK bauen
+        if: steps.key.outputs.ok == 'true'
+        env:
+          # Bisherige Handy-Version ist 2 – jede neue Version bekommt eine höhere Nummer.
+          VERSION_CODE: ${{ github.run_number }}
+          UPDATE_REPO: ${{ github.repository }}
+        run: |
+          export VERSION_CODE=$((VERSION_CODE + 2))
+          export VERSION_NAME="1.$VERSION_CODE"
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          ./build.sh
+
+      - name: Release veröffentlichen
+        if: steps.key.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES=$(git log -1 --pretty=%s)
+          gh release create "v$VERSION_CODE" AdrianLicht.apk \
+            --title "$VERSION_NAME" --notes "$NOTES"
