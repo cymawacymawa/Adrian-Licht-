@@ -39,6 +39,7 @@ public class MainActivity extends Activity {
     private TextView status;
     private CameraManager cameraManager;
     private TextView updateLink;
+    private TextView updateButton;
     private Updater.Release pendingRelease;
     private boolean checking = false;
 
@@ -169,22 +170,45 @@ public class MainActivity extends Activity {
         status.setPadding(0, dp(20), 0, 0);
         root.addView(status, match());
 
-        updateLink = new TextView(this);
-        updateLink.setTextColor(Color.parseColor("#8FA8FF"));
-        updateLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        updateLink.setGravity(Gravity.CENTER);
-        updateLink.setPadding(0, dp(28), 0, dp(8));
-        updateLink.setClickable(true);
-        resetUpdateLink();
-        updateLink.setOnClickListener(new View.OnClickListener() {
+        updateButton = new TextView(this);
+        updateButton.setText("🔄  Nach Updates suchen");
+        updateButton.setTextColor(Color.WHITE);
+        updateButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        updateButton.setTypeface(Typeface.DEFAULT_BOLD);
+        updateButton.setGravity(Gravity.CENTER);
+        updateButton.setPadding(dp(16), dp(14), dp(16), dp(14));
+        updateButton.setClickable(true);
+        updateButton.setElevation(dp(4));
+        GradientDrawable ubBg = new GradientDrawable();
+        ubBg.setColor(Color.parseColor("#4C5BD4"));
+        ubBg.setCornerRadius(dp(16));
+        updateButton.setBackground(ubBg);
+        updateButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 checkForUpdate(false);
             }
         });
-        root.addView(updateLink, match());
+        LinearLayout.LayoutParams ubp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ubp.topMargin = dp(24);
+        root.addView(updateButton, ubp);
 
-        setContentView(root);
+        updateLink = new TextView(this);
+        updateLink.setTextColor(Color.parseColor("#8085B5"));
+        updateLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        updateLink.setGravity(Gravity.CENTER);
+        updateLink.setPadding(0, dp(8), 0, dp(8));
+        resetUpdateLink();
+        root.addView(updateLink, match());
+        if (!Updater.isConfigured()) updateButton.setVisibility(View.GONE);
+
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(BG);
+        scroll.addView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        setContentView(scroll);
 
         if (!Torch.hasFlash(this)) {
             Toast.makeText(this, "Dieses Gerät hat keinen Blitz", Toast.LENGTH_LONG).show();
@@ -207,14 +231,22 @@ public class MainActivity extends Activity {
     // ---------------- Updates ----------------
 
     private void resetUpdateLink() {
-        updateLink.setText("Version " + Updater.currentVersionName(this)
-                + (Updater.isConfigured() ? "  ·  Nach Updates suchen" : ""));
+        updateLink.setText("Installiert: Version " + Updater.currentVersionName(this));
+        if (updateButton != null) {
+            updateButton.setText("🔄  Nach Updates suchen");
+            updateButton.setEnabled(true);
+            updateButton.setAlpha(1f);
+        }
     }
 
     private void checkForUpdate(final boolean silent) {
         if (!Updater.isConfigured() || checking) return;
         checking = true;
-        if (!silent) updateLink.setText("Suche nach Updates …");
+        if (!silent) {
+            updateButton.setText("Suche …");
+            updateButton.setEnabled(false);
+            updateButton.setAlpha(0.6f);
+        }
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -233,7 +265,11 @@ public class MainActivity extends Activity {
                         checking = false;
                         if (isFinishing()) return;
                         resetUpdateLink();
-                        if (release != null) {
+                        if (release != null && !silent) {
+                            Toast.makeText(MainActivity.this, "Version " + release.versionName
+                                    + " gefunden – wird installiert …", Toast.LENGTH_SHORT).show();
+                            startInstall(release);
+                        } else if (release != null) {
                             showUpdateDialog(release);
                         } else if (!silent) {
                             Toast.makeText(MainActivity.this, error != null
