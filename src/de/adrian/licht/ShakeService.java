@@ -5,7 +5,9 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.IntentFilter;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
@@ -13,6 +15,8 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.hardware.camera2.CameraManager;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -30,6 +34,45 @@ public class ShakeService extends Service implements SensorEventListener,
     private SensorManager sensorManager;
     private PowerManager.WakeLock wakeLock;
     private ShakeDetector detector;
+    private boolean sensing = false;
+
+    // Taschen-Schutz
+    private boolean pocketNear = false;
+    // Akku-Schutz
+    private boolean batteryLow = false;
+    private final BroadcastReceiver batteryReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+            boolean charging = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+            int pct = (level >= 0 && scale > 0) ? level * 100 / scale : 100;
+            boolean low = !charging && pct <= Prefs.BATTERY_LIMIT;
+            if (low != batteryLow) {
+                batteryLow = low;
+                applyState();
+            }
+        }
+    };
+
+    // Auto-Aus
+    private static final int ACHIEVE_NOTIF_ID = 3;
+    private CameraManager cameraManager;
+    private final Runnable autoOff = new Runnable() {
+        @Override
+        public void run() {
+            if (Torch.isOn() && Torch.set(ShakeService.this, false)) {
+                Feedback.onToggle(ShakeService.this, false);
+            }
+        }
+    };
+    private final CameraManager.TorchCallback torchWatch = new CameraManager.TorchCallback() {
+        @Override
+        public void onTorchModeChanged(String cameraId, boolean enabled) {
+            if (enabled) scheduleAutoOff();
+            else handler.removeCallbacks(autoOff);
+        }
+    };
 
     private static final String UPDATE_CHANNEL = "updates";
     private static final int UPDATE_NOTIF_ID = 2;
@@ -72,6 +115,73 @@ public class ShakeService extends Service implements SensorEventListener,
         detector = new ShakeDetector(Prefs.THRESHOLDS[Prefs.sensitivity(this)]);
         Prefs.get(this).registerOnSharedPreferenceChangeListener(this);
         if (Updater.isConfigured()) handler.postDelayed(updateCheck, 60_000);
+        Sound.preload(this);
+        registerReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        cameraManager = (CameraManager) getSystemService(CAMERA_SERVICE);
+        if (cameraManager != null) cameraManager.registerTorchCallback(torchWatch, handler);
+    }
+
+    private void scheduleAutoOff() {
+        handler.removeCallbacks(autoOff);
+        int min = Prefs.autoOffMinutes(this);
+        if (min > 0 && Torch.isOn()) handler.postDelayed(autoOff, min * 60_000L);
+    }
+
+    /** Sensoren an/aus je nach Akku-Schutz, Benachrichtigung aktualisieren. */
+    private void applyState() {
+        boolean pause = batteryLow && Prefs.batteryGuard(this);
+        if (pause) stopSensing();
+        else startSensing();
+        String state = pause
+                ? "Pausiert – Akku unter " + Prefs.BATTERY_LIMIT + " %"
+                : "Schüttel dein Handy, um die Taschenlampe umzuschalten";
+        Prefs.get(this).edit().putString("service_state", pause ? "battery" : "active").apply();
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        nm.notify(NOTIF_ID, buildNotification(state));
+    }
+
+    private void startSensing() {
+        if (sensing) return;
+        if (sensorManager == null) sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
+        ShakeDetector.register(sensorManager, this);
+        Sensor prox = sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY);
+        if (prox != null) sensorManager.registerListener(this, prox, SensorManager.SENSOR_DELAY_NORMAL);
+        if (wakeLock == null) {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AdrianLicht:shake");
+            wakeLock.setReferenceCounted(false);
+        }
+        wakeLock.acquire();
+        sensing = true;
+    }
+
+    private void stopSensing() {
+        if (!sensing) return;
+        if (sensorManager != null) sensorManager.unregisterListener(this);
+        if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        pocketNear = false;
+        sensing = false;
+    }
+
+    private void notifyAchievement(int i) {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        Notification.Builder b;
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(new NotificationChannel("achievements", "Erfolge",
+                    NotificationManager.IMPORTANCE_DEFAULT));
+            b = new Notification.Builder(this, "achievements");
+        } else {
+            b = new Notification.Builder(this);
+        }
+        PendingIntent pi = PendingIntent.getActivity(this, 2,
+                new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        nm.notify(ACHIEVE_NOTIF_ID, b.setSmallIcon(R.drawable.ic_notif)
+                .setContentTitle(Stats.BADGES[i] + " Erfolg: " + Stats.TITLES[i])
+                .setContentText(Stats.MILESTONES[i] + " Mal geschüttelt!")
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build());
     }
 
     private void notifyUpdate(Updater.Release r) {
@@ -97,27 +207,18 @@ public class ShakeService extends Service implements SensorEventListener,
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        Notification n = buildNotification();
+        Notification n = buildNotification("Schüttel dein Handy, um die Taschenlampe umzuschalten");
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         } else {
             startForeground(NOTIF_ID, n);
         }
 
-        if (sensorManager == null) {
-            sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
-            ShakeDetector.register(sensorManager, this);
-        }
-        if (wakeLock == null) {
-            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AdrianLicht:shake");
-            wakeLock.setReferenceCounted(false);
-            wakeLock.acquire();
-        }
+        applyState();
         return START_STICKY;
     }
 
-    private Notification buildNotification() {
+    private Notification buildNotification(String text) {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         Notification.Builder b;
         if (Build.VERSION.SDK_INT >= 26) {
@@ -133,16 +234,26 @@ public class ShakeService extends Service implements SensorEventListener,
                 new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         return b.setSmallIcon(R.drawable.ic_notif)
                 .setContentTitle("Adrian Licht")
-                .setContentText("Schüttel dein Handy, um die Taschenlampe umzuschalten")
+                .setContentText(text)
                 .setContentIntent(pi)
                 .setOngoing(true)
+                .setOnlyAlertOnce(true)
                 .build();
     }
 
     @Override
     public void onSensorChanged(SensorEvent e) {
-        if (detector.onEvent(e)) {
-            if (Torch.toggle(this)) Buzz.forTorch(this, Torch.isOn());
+        if (e.sensor.getType() == Sensor.TYPE_PROXIMITY) {
+            // binäre Sensoren melden 0 (nah) oder ihren Maximalwert (fern)
+            pocketNear = e.values[0] < Math.min(3f, e.sensor.getMaximumRange());
+            return;
+        }
+        if (!detector.onEvent(e)) return;
+        if (pocketNear && Prefs.pocketGuard(this)) return;   // Handy steckt in der Tasche
+        if (Torch.toggle(this)) {
+            Feedback.onToggle(this, Torch.isOn());
+            int achieved = Stats.countShake(this);
+            if (achieved >= 0) notifyAchievement(achieved);
         }
     }
 
@@ -153,15 +264,22 @@ public class ShakeService extends Service implements SensorEventListener,
     public void onSharedPreferenceChanged(SharedPreferences sp, String key) {
         if (Prefs.KEY_SENS.equals(key)) {
             detector.setThreshold(Prefs.THRESHOLDS[Prefs.sensitivity(this)]);
+        } else if (Prefs.KEY_BATTERY.equals(key)) {
+            applyState();
+        } else if (Prefs.KEY_AUTO_OFF.equals(key)) {
+            scheduleAutoOff();
         }
     }
 
     @Override
     public void onDestroy() {
         handler.removeCallbacks(updateCheck);
+        handler.removeCallbacks(autoOff);
         Prefs.get(this).unregisterOnSharedPreferenceChangeListener(this);
-        if (sensorManager != null) sensorManager.unregisterListener(this);
-        if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        Prefs.get(this).edit().putString("service_state", "off").apply();
+        try { unregisterReceiver(batteryReceiver); } catch (Exception ignored) {}
+        if (cameraManager != null) cameraManager.unregisterTorchCallback(torchWatch);
+        stopSensing();
         super.onDestroy();
     }
 

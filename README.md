@@ -1,6 +1,14 @@
 # Adrian Licht
 
-Android-App: Handy schütteln → Taschenlampe an/aus (mit Vibration).
+Android-App: Handy schütteln → Taschenlampe an/aus.
+
+- Zuverlässige Schüttel-Erkennung (Richtung egal, Alltagsbewegungen lösen nicht aus)
+- Vibration (Stärke einstellbar) und Furz-Sound (an/aus, Lautstärke einstellbar)
+- Auto-Aus-Timer, Taschen-Schutz (Annäherungssensor), Akku-Schutz (< 15 %)
+- Schüttel-Zähler mit Erfolgen, Chill-Ecke mit Video
+
+Der Furz-Sound wird mit `tools/fart_sound.py` per Code erzeugt (`python3 tools/fart_sound.py res/raw`,
+danach mit ffmpeg nach OGG umwandeln).
 
 ## Updates
 

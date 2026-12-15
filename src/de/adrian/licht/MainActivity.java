@@ -46,6 +46,15 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
     private android.widget.ProgressBar shakeMeter;
     private TextView shakeMeterLabel;
     private long detectedUntil = 0;
+    private TextView statsCount, statsNext, statsBadges, statsTitle;
+    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener prefWatch =
+            new android.content.SharedPreferences.OnSharedPreferenceChangeListener() {
+        @Override
+        public void onSharedPreferenceChanged(android.content.SharedPreferences sp, String key) {
+            if (Prefs.KEY_COUNT.equals(key)) updateStats();
+            if ("service_state".equals(key)) updateStatus();
+        }
+    };
     private Updater.Release pendingRelease;
     private boolean checking = false;
 
@@ -65,6 +74,7 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
         cameraManager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
         sensorManager = (android.hardware.SensorManager) getSystemService(Context.SENSOR_SERVICE);
         testDetector = new ShakeDetector(Prefs.THRESHOLDS[Prefs.sensitivity(this)]);
+        Sound.preload(this);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -128,7 +138,7 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
             @Override
             public void onClick(View v) {
                 if (Torch.toggle(MainActivity.this)) {
-                    Buzz.forTorch(MainActivity.this, Torch.isOn());
+                    Feedback.onToggle(MainActivity.this, Torch.isOn());
                 } else {
                     Toast.makeText(MainActivity.this, "Keine Taschenlampe gefunden", Toast.LENGTH_SHORT).show();
                 }
@@ -136,23 +146,12 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
             }
         });
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(210), dp(210));
-        bp.bottomMargin = dp(40);
+        bp.bottomMargin = dp(12);
         root.addView(bigButton, bp);
 
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(20), dp(16), dp(20), dp(20));
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(CARD);
-        cardBg.setCornerRadius(dp(20));
-        card.setBackground(cardBg);
-
-        Switch shakeSwitch = new Switch(this);
-        shakeSwitch.setText("Schütteln aktiv");
-        shakeSwitch.setTextColor(Color.WHITE);
-        shakeSwitch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        shakeSwitch.setChecked(Prefs.shakeEnabled(this));
-        shakeSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+        // ================= Abschnitt: Schütteln =================
+        LinearLayout shakeCard = section(root, "👋  Schütteln");
+        addSwitch(shakeCard, "Schütteln aktiv", Prefs.shakeEnabled(this), new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(CompoundButton b, boolean checked) {
                 Prefs.get(MainActivity.this).edit().putBoolean(Prefs.KEY_SHAKE, checked).apply();
@@ -161,90 +160,106 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
                 updateStatus();
             }
         });
-        card.addView(shakeSwitch, match());
-
-        Switch vibSwitch = new Switch(this);
-        vibSwitch.setText("Vibration");
-        vibSwitch.setTextColor(Color.WHITE);
-        vibSwitch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        vibSwitch.setPadding(0, dp(14), 0, 0);
-        vibSwitch.setChecked(Prefs.vibrationEnabled(this));
-        vibSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton b, boolean checked) {
-                Prefs.get(MainActivity.this).edit().putBoolean(Prefs.KEY_VIB, checked).commit();
-                View strength = ((ViewGroup) b.getParent()).getChildAt(((ViewGroup) b.getParent()).indexOfChild(b) + 2);
-                View label = ((ViewGroup) b.getParent()).getChildAt(((ViewGroup) b.getParent()).indexOfChild(b) + 1);
-                strength.setEnabled(checked);
-                label.setAlpha(checked ? 1f : 0.4f);
-                if (checked) Buzz.forTorch(MainActivity.this, true);
-            }
-        });
-        card.addView(vibSwitch, match());
-
-        final TextView vibLabel = new TextView(this);
-        vibLabel.setTextColor(Color.parseColor("#C8CBEF"));
-        vibLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        vibLabel.setPadding(0, dp(14), 0, dp(4));
-        card.addView(vibLabel, match());
-
-        final SeekBar vibStrength = new SeekBar(this);
-        vibStrength.setMax(Prefs.VIB_LABELS.length - 1);
-        vibStrength.setProgress(Prefs.vibrationStrength(this));
-        vibLabel.setText("Vibrationsstärke: " + Prefs.VIB_LABELS[vibStrength.getProgress()]);
-        vibStrength.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
-                vibLabel.setText("Vibrationsstärke: " + Prefs.VIB_LABELS[p]);
-                if (fromUser) Prefs.get(MainActivity.this).edit().putInt(Prefs.KEY_VIB_STRENGTH, p).apply();
-            }
-            @Override public void onStartTrackingTouch(SeekBar s) {}
-            @Override
-            public void onStopTrackingTouch(SeekBar s) {
-                Buzz.play(MainActivity.this, true, s.getProgress()); // zum Ausprobieren
-            }
-        });
-        card.addView(vibStrength, match());
-        boolean vibOn = Prefs.vibrationEnabled(this);
-        vibStrength.setEnabled(vibOn);
-        vibLabel.setAlpha(vibOn ? 1f : 0.4f);
-
-        final TextView sensLabel = new TextView(this);
-        sensLabel.setTextColor(Color.parseColor("#C8CBEF"));
-        sensLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        sensLabel.setPadding(0, dp(18), 0, dp(4));
-        card.addView(sensLabel, match());
-
-        SeekBar sens = new SeekBar(this);
-        sens.setMax(Prefs.THRESHOLDS.length - 1);
-        sens.setProgress(Prefs.sensitivity(this));
-        sensLabel.setText("Empfindlichkeit: " + Prefs.SENS_LABELS[sens.getProgress()]);
-        sens.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
-                sensLabel.setText("Empfindlichkeit: " + Prefs.SENS_LABELS[p]);
-                if (fromUser) Prefs.get(MainActivity.this).edit().putInt(Prefs.KEY_SENS, p).apply();
+        addSlider(shakeCard, Prefs.THRESHOLDS.length - 1, Prefs.sensitivity(this), new SliderListener() {
+            @Override public String label(int p) { return "Empfindlichkeit: " + Prefs.SENS_LABELS[p]; }
+            @Override public void changed(int p) {
+                Prefs.get(MainActivity.this).edit().putInt(Prefs.KEY_SENS, p).apply();
                 if (testDetector != null) testDetector.setThreshold(Prefs.THRESHOLDS[p]);
             }
-            @Override public void onStartTrackingTouch(SeekBar s) {}
-            @Override public void onStopTrackingTouch(SeekBar s) {}
+            @Override public void released(int p) {}
         });
-        card.addView(sens, match());
 
-        shakeMeterLabel = new TextView(this);
-        shakeMeterLabel.setTextColor(Color.parseColor("#C8CBEF"));
-        shakeMeterLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        shakeMeterLabel.setPadding(0, dp(18), 0, dp(6));
-        shakeMeterLabel.setText("Schüttel-Test: schüttel mal!");
-        card.addView(shakeMeterLabel, match());
-
+        shakeMeterLabel = smallLabel(shakeCard, "Schüttel-Test: schüttel mal!");
         shakeMeter = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         shakeMeter.setMax(100);
         shakeMeter.setProgressTintList(android.content.res.ColorStateList.valueOf(YELLOW));
-        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10));
-        card.addView(shakeMeter, mp);
+        shakeCard.addView(shakeMeter, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10)));
 
-        root.addView(card, match());
+        addSwitch(shakeCard, "Taschen-Schutz", Prefs.pocketGuard(this), new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean checked) {
+                Prefs.get(MainActivity.this).edit().putBoolean(Prefs.KEY_POCKET, checked).apply();
+            }
+        });
+        hint(shakeCard, "Ignoriert Schütteln, wenn der Sensor oben am Handy verdeckt ist (z.B. in der Hosentasche).");
+        addSwitch(shakeCard, "Akku-Schutz", Prefs.batteryGuard(this), new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean checked) {
+                Prefs.get(MainActivity.this).edit().putBoolean(Prefs.KEY_BATTERY, checked).apply();
+            }
+        });
+        hint(shakeCard, "Pausiert die Schüttel-Erkennung unter " + Prefs.BATTERY_LIMIT + " % Akku (außer beim Laden).");
+
+        // ================= Abschnitt: Licht =================
+        LinearLayout lightCard = section(root, "🔦  Licht");
+        addSlider(lightCard, Prefs.AUTO_OFF_MIN.length - 1,
+                Prefs.get(this).getInt(Prefs.KEY_AUTO_OFF, Prefs.DEFAULT_AUTO_OFF), new SliderListener() {
+            @Override public String label(int p) {
+                int m = Prefs.AUTO_OFF_MIN[p];
+                return m == 0 ? "Auto-Aus: nie" : "Auto-Aus: nach " + m + (m == 1 ? " Minute" : " Minuten");
+            }
+            @Override public void changed(int p) {
+                Prefs.get(MainActivity.this).edit().putInt(Prefs.KEY_AUTO_OFF, p).apply();
+            }
+            @Override public void released(int p) {}
+        });
+        hint(lightCard, "Das Licht geht nach dieser Zeit von selbst aus – damit der Akku nicht leer wird.");
+
+        // ================= Abschnitt: Vibration & Sound =================
+        LinearLayout fbCard = section(root, "📳  Vibration & Sound");
+        final SeekBar[] vibBar = new SeekBar[1];
+        addSwitch(fbCard, "Vibration", Prefs.vibrationEnabled(this), new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean checked) {
+                Prefs.get(MainActivity.this).edit().putBoolean(Prefs.KEY_VIB, checked).commit();
+                setEnabledLook(vibBar[0], checked);
+                if (checked) Buzz.forTorch(MainActivity.this, true);
+            }
+        });
+        vibBar[0] = addSlider(fbCard, Prefs.VIB_LABELS.length - 1, Prefs.vibrationStrength(this), new SliderListener() {
+            @Override public String label(int p) { return "Vibrationsstärke: " + Prefs.VIB_LABELS[p]; }
+            @Override public void changed(int p) {
+                Prefs.get(MainActivity.this).edit().putInt(Prefs.KEY_VIB_STRENGTH, p).apply();
+            }
+            @Override public void released(int p) { Buzz.play(MainActivity.this, true, p); }
+        });
+        setEnabledLook(vibBar[0], Prefs.vibrationEnabled(this));
+
+        final SeekBar[] volBar = new SeekBar[1];
+        addSwitch(fbCard, "Furz-Sound 💨", Prefs.soundEnabled(this), new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean checked) {
+                Prefs.get(MainActivity.this).edit().putBoolean(Prefs.KEY_SOUND, checked).commit();
+                setEnabledLook(volBar[0], checked);
+                if (checked) Sound.play(MainActivity.this, true, Prefs.soundVolume(MainActivity.this));
+            }
+        });
+        volBar[0] = addSlider(fbCard, 10, Prefs.soundVolume(this) / 10, new SliderListener() {
+            @Override public String label(int p) { return "Lautstärke: " + (p * 10) + " %"; }
+            @Override public void changed(int p) {
+                Prefs.get(MainActivity.this).edit().putInt(Prefs.KEY_SOUND_VOL, p * 10).apply();
+            }
+            @Override public void released(int p) { Sound.play(MainActivity.this, true, p * 10); }
+        });
+        setEnabledLook(volBar[0], Prefs.soundEnabled(this));
+        hint(fbCard, "Im Lautlos- oder Vibrationsmodus des Handys bleibt es still. "
+                + "Die Lautstärke hängt auch von der Medien-Lautstärke ab.");
+
+        // ================= Abschnitt: Statistik =================
+        LinearLayout statsCard = section(root, "🏆  Statistik");
+        statsCount = new TextView(this);
+        statsCount.setTextColor(Color.WHITE);
+        statsCount.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        statsCount.setTypeface(Typeface.DEFAULT_BOLD);
+        statsCard.addView(statsCount, match());
+        statsNext = smallLabel(statsCard, "");
+        statsBadges = new TextView(this);
+        statsBadges.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+        statsBadges.setPadding(0, dp(10), 0, dp(2));
+        statsBadges.setLetterSpacing(0.15f);
+        statsCard.addView(statsBadges, match());
+        statsTitle = smallLabel(statsCard, "");
+        updateStats();
 
         TextView chillTitle = new TextView(this);
         chillTitle.setText("😎  Chill-Ecke");
@@ -460,6 +475,9 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
         updateButton();
         if (chillVideo != null) chillVideo.resume();
         ShakeDetector.register(sensorManager, this);
+        Prefs.get(this).registerOnSharedPreferenceChangeListener(prefWatch);
+        updateStats();
+        updateStatus();
         if (pendingRelease != null && (Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls())) {
             startInstall(pendingRelease);
         }
@@ -470,6 +488,7 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
         if (cameraManager != null) cameraManager.unregisterTorchCallback(torchCallback);
         if (chillVideo != null) chillVideo.pause();
         if (sensorManager != null) sensorManager.unregisterListener(this);
+        Prefs.get(this).unregisterOnSharedPreferenceChangeListener(prefWatch);
         super.onPause();
     }
 
@@ -486,7 +505,10 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
             shakeMeterLabel.setTextColor(YELLOW);
             if (!Prefs.shakeEnabled(this)) {
                 // Dienst ist aus -> wenigstens hier in der App umschalten
-                if (Torch.toggle(this)) Buzz.forTorch(this, Torch.isOn());
+                if (Torch.toggle(this)) {
+                    Feedback.onToggle(this, Torch.isOn());
+                    Stats.countShake(this);
+                }
                 updateButton();
             }
             return;
@@ -516,9 +538,112 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
     }
 
     private void updateStatus() {
-        status.setText(Prefs.shakeEnabled(this)
-                ? "Läuft im Hintergrund – auch wenn die App zu ist."
-                : "Schüttel-Erkennung ist aus.");
+        String st = Prefs.get(this).getString("service_state", "");
+        if (!Prefs.shakeEnabled(this)) status.setText("Schüttel-Erkennung ist aus.");
+        else if ("battery".equals(st)) status.setText("🔋 Pausiert – Akku unter " + Prefs.BATTERY_LIMIT + " %.");
+        else status.setText("Läuft im Hintergrund – auch wenn die App zu ist.");
+    }
+
+    // ---------- Statistik ----------
+
+    private void updateStats() {
+        if (statsCount == null) return;
+        int n = Prefs.shakeCount(this);
+        statsCount.setText("💪 " + n + (n == 1 ? " Mal" : " Mal") + " geschüttelt");
+        int next = Stats.next(n);
+        statsNext.setText(next < 0 ? "Alle Erfolge geschafft – Legende! 🌟"
+                : "Nächster Erfolg bei " + next + " (noch " + (next - n) + ")");
+        int r = Stats.reached(n);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < Stats.BADGES.length; i++) sb.append(i < r ? Stats.BADGES[i] : "🔒");
+        statsBadges.setText(sb.toString());
+        statsTitle.setText(r == 0 ? "Noch kein Erfolg – schüttel los!" : "Titel: " + Stats.TITLES[r - 1]);
+    }
+
+    // ---------- Bausteine für die Einstellungen ----------
+
+    private interface SliderListener {
+        String label(int p);
+        void changed(int p);
+        void released(int p);
+    }
+
+    private LinearLayout section(LinearLayout root, String title) {
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setPadding(dp(4), dp(24), 0, dp(10));
+        root.addView(t, match());
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(20), dp(10), dp(20), dp(18));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(CARD);
+        bg.setCornerRadius(dp(20));
+        card.setBackground(bg);
+        root.addView(card, match());
+        return card;
+    }
+
+    private Switch addSwitch(LinearLayout card, String text, boolean checked,
+                             CompoundButton.OnCheckedChangeListener l) {
+        Switch sw = new Switch(this);
+        sw.setText(text);
+        sw.setTextColor(Color.WHITE);
+        sw.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        sw.setPadding(0, dp(12), 0, dp(2));
+        sw.setChecked(checked);
+        sw.setOnCheckedChangeListener(l);
+        card.addView(sw, match());
+        return sw;
+    }
+
+    private SeekBar addSlider(LinearLayout card, int max, int value, final SliderListener l) {
+        final TextView label = smallLabel(card, l.label(Math.max(0, Math.min(max, value))));
+        SeekBar bar = new SeekBar(this);
+        bar.setMax(max);
+        bar.setProgress(value);
+        bar.setTag(label);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                label.setText(l.label(p));
+                if (fromUser) l.changed(p);
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) { l.released(s.getProgress()); }
+        });
+        card.addView(bar, match());
+        return bar;
+    }
+
+    private TextView smallLabel(LinearLayout card, String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(Color.parseColor("#C8CBEF"));
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        t.setPadding(0, dp(12), 0, dp(4));
+        card.addView(t, match());
+        return t;
+    }
+
+    private void hint(LinearLayout card, String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(Color.parseColor("#7F84B3"));
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        t.setPadding(0, 0, 0, dp(4));
+        card.addView(t, match());
+    }
+
+    private void setEnabledLook(SeekBar bar, boolean enabled) {
+        if (bar == null) return;
+        bar.setEnabled(enabled);
+        bar.setAlpha(enabled ? 1f : 0.4f);
+        Object label = bar.getTag();
+        if (label instanceof View) ((View) label).setAlpha(enabled ? 1f : 0.4f);
     }
 
     private int dp(int v) {

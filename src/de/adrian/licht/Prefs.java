@@ -11,6 +11,23 @@ final class Prefs {
     static final String KEY_VIB_STRENGTH = "vibration_strength";
     static final String[] VIB_LABELS = {"Sanft", "Mittel", "Stark", "Sehr stark", "Maximal", "Extrem 💥"};
     static final int DEFAULT_VIB = 4;
+
+    // Licht
+    static final String KEY_AUTO_OFF = "auto_off";
+    static final int[] AUTO_OFF_MIN = {0, 1, 2, 5, 10, 15, 30};   // 0 = nie
+    static final int DEFAULT_AUTO_OFF = 3;                        // 5 Minuten
+
+    // Schutz
+    static final String KEY_POCKET = "pocket_guard";
+    static final String KEY_BATTERY = "battery_guard";
+    static final int BATTERY_LIMIT = 15;
+
+    // Sound
+    static final String KEY_SOUND = "sound_enabled";
+    static final String KEY_SOUND_VOL = "sound_volume";
+
+    // Zähler
+    static final String KEY_COUNT = "shake_count";
     static final int DEFAULT_SENS = 2;
     /**
      * Mindest-Beschleunigung pro Schüttel-Ausschlag in m/s² (ohne Schwerkraft),
@@ -35,6 +52,32 @@ final class Prefs {
 
     static int vibrationStrength(Context ctx) {
         return Math.max(0, Math.min(VIB_LABELS.length - 1, get(ctx).getInt(KEY_VIB_STRENGTH, DEFAULT_VIB)));
+    }
+
+    static int autoOffMinutes(Context ctx) {
+        int i = get(ctx).getInt(KEY_AUTO_OFF, DEFAULT_AUTO_OFF);
+        return AUTO_OFF_MIN[Math.max(0, Math.min(AUTO_OFF_MIN.length - 1, i))];
+    }
+
+    static boolean pocketGuard(Context ctx) {
+        return get(ctx).getBoolean(KEY_POCKET, true);
+    }
+
+    static boolean batteryGuard(Context ctx) {
+        return get(ctx).getBoolean(KEY_BATTERY, true);
+    }
+
+    static boolean soundEnabled(Context ctx) {
+        return get(ctx).getBoolean(KEY_SOUND, true);
+    }
+
+    /** Lautstärke 0..100 */
+    static int soundVolume(Context ctx) {
+        return Math.max(0, Math.min(100, get(ctx).getInt(KEY_SOUND_VOL, 70)));
+    }
+
+    static int shakeCount(Context ctx) {
+        return get(ctx).getInt(KEY_COUNT, 0);
     }
 
     static int sensitivity(Context ctx) {
