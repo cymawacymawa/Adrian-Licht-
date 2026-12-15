@@ -21,6 +21,7 @@ final class Prefs {
     static final String KEY_POCKET = "pocket_guard";
     static final String KEY_BATTERY = "battery_guard";
     static final int BATTERY_LIMIT = 15;
+    static final String KEY_SCREEN_OFF = "work_screen_off";
 
     // Sound
     static final String KEY_SOUND = "sound_enabled";
@@ -61,6 +62,11 @@ final class Prefs {
 
     static boolean pocketGuard(Context ctx) {
         return get(ctx).getBoolean(KEY_POCKET, true);
+    }
+
+    /** Auch bei ausgeschaltetem Bildschirm reagieren? (aus = Spar-Modus) */
+    static boolean workScreenOff(Context ctx) {
+        return get(ctx).getBoolean(KEY_SCREEN_OFF, true);
     }
 
     static boolean batteryGuard(Context ctx) {

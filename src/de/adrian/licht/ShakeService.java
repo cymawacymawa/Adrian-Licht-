@@ -66,6 +66,18 @@ public class ShakeService extends Service implements SensorEventListener,
     };
     // Akku-Schutz
     private boolean batteryLow = false;
+    // Spar-Modus: bei Bildschirm aus pausieren
+    private boolean screenOn = true;
+    private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            boolean on = Intent.ACTION_SCREEN_ON.equals(i.getAction());
+            if (on != screenOn) {
+                screenOn = on;
+                applyState();
+            }
+        }
+    };
     private final BroadcastReceiver batteryReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
@@ -144,6 +156,11 @@ public class ShakeService extends Service implements SensorEventListener,
         if (Updater.isConfigured()) handler.postDelayed(updateCheck, 60_000);
         Sound.preload(this);
         registerReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        PowerManager pmgr = (PowerManager) getSystemService(POWER_SERVICE);
+        screenOn = pmgr == null || pmgr.isInteractive();
+        IntentFilter sf = new IntentFilter(Intent.ACTION_SCREEN_ON);
+        sf.addAction(Intent.ACTION_SCREEN_OFF);
+        registerReceiver(screenReceiver, sf);
         cameraManager = (CameraManager) getSystemService(CAMERA_SERVICE);
         if (cameraManager != null) cameraManager.registerTorchCallback(torchWatch, handler);
     }
@@ -156,13 +173,17 @@ public class ShakeService extends Service implements SensorEventListener,
 
     /** Sensoren an/aus je nach Akku-Schutz, Benachrichtigung aktualisieren. */
     private void applyState() {
-        boolean pause = batteryLow && Prefs.batteryGuard(this);
+        boolean batteryPause = batteryLow && Prefs.batteryGuard(this);
+        boolean screenPause = !screenOn && !Prefs.workScreenOff(this);
+        boolean pause = batteryPause || screenPause;
         if (pause) stopSensing();
         else startSensing();
-        String state = pause
+        String state = batteryPause
                 ? "Pausiert – Akku unter " + Prefs.BATTERY_LIMIT + " %"
+                : !Prefs.workScreenOff(this)
+                ? "Spar-Modus: reagiert nur bei eingeschaltetem Bildschirm"
                 : "Schüttel dein Handy, um die Taschenlampe umzuschalten";
-        Prefs.get(this).edit().putString("service_state", pause ? "battery" : "active").apply();
+        Prefs.get(this).edit().putString("service_state", batteryPause ? "battery" : "active").apply();
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         nm.notify(NOTIF_ID, buildNotification(state));
     }
@@ -172,7 +193,7 @@ public class ShakeService extends Service implements SensorEventListener,
         if (sensorManager == null) sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
         if (sensorManager == null) return;
         // Bevorzugt die "Wake-up"-Variante: Sie weckt den Prozessor selbst, wenn Messungen da sind.
-        Sensor acc = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER, true);
+        Sensor acc = ShakeDetector.findWakeupAccelerometer(sensorManager);
         usingWakeupSensor = acc != null;
         if (acc != null) {
             sensorManager.registerListener(this, acc, SAMPLE_US, BATCH_US);
@@ -204,7 +225,7 @@ public class ShakeService extends Service implements SensorEventListener,
      *  - die Taschenlampe ist an (damit der Auto-Aus-Timer pünktlich ist; die Lampe braucht eh viel mehr Strom).
      */
     private void updateWakeLock() {
-        boolean need = sensing && (!usingWakeupSensor || Torch.isOn());
+        boolean need = (sensing && !usingWakeupSensor) || Torch.isOn();
         if (wakeLock == null) {
             PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AdrianLicht:shake");
@@ -339,7 +360,7 @@ public class ShakeService extends Service implements SensorEventListener,
     public void onSharedPreferenceChanged(SharedPreferences sp, String key) {
         if (Prefs.KEY_SENS.equals(key)) {
             detector.setThreshold(Prefs.THRESHOLDS[Prefs.sensitivity(this)]);
-        } else if (Prefs.KEY_BATTERY.equals(key)) {
+        } else if (Prefs.KEY_BATTERY.equals(key) || Prefs.KEY_SCREEN_OFF.equals(key)) {
             applyState();
         } else if (Prefs.KEY_AUTO_OFF.equals(key)) {
             scheduleAutoOff();
@@ -353,6 +374,7 @@ public class ShakeService extends Service implements SensorEventListener,
         Prefs.get(this).unregisterOnSharedPreferenceChangeListener(this);
         Prefs.get(this).edit().putString("service_state", "off").apply();
         try { unregisterReceiver(batteryReceiver); } catch (Exception ignored) {}
+        try { unregisterReceiver(screenReceiver); } catch (Exception ignored) {}
         if (cameraManager != null) cameraManager.unregisterTorchCallback(torchWatch);
         stopSensing();
         if (checkLock != null && checkLock.isHeld()) checkLock.release();

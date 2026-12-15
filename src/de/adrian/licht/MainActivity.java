@@ -248,6 +248,18 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
             }
         });
         hint(shakeCard, "Pausiert die Schüttel-Erkennung unter " + Prefs.BATTERY_LIMIT + " % Akku (außer beim Laden).");
+        addSwitch(shakeCard, "Auch bei Bildschirm aus", Prefs.workScreenOff(this), new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean checked) {
+                Prefs.get(MainActivity.this).edit().putBoolean(Prefs.KEY_SCREEN_OFF, checked).apply();
+            }
+        });
+        boolean sparSensor = ShakeDetector.findWakeupAccelerometer(sensorManager) != null;
+        hint(shakeCard, sparSensor
+                ? "Dein Handy hat einen Spar-Sensor – das kostet bei Bildschirm aus nur wenig Akku."
+                : "Ausschalten spart deutlich Akku: Dann reagiert die App nur, wenn der Bildschirm an ist "
+                  + "(z.B. auf dem Sperrbildschirm). Dein Handy hat keinen Spar-Sensor, deshalb muss es "
+                  + "sonst ständig wach bleiben.");
 
         // ================= Abschnitt: Licht =================
         LinearLayout lightCard = section(root, "🔦  Licht");
@@ -313,9 +325,9 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
         statsCard.addView(statsCount, match());
         statsNext = smallLabel(statsCard, "");
         statsBadges = new TextView(this);
-        statsBadges.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+        statsBadges.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         statsBadges.setPadding(0, dp(10), 0, dp(2));
-        statsBadges.setLetterSpacing(0.15f);
+        statsBadges.setLetterSpacing(0.08f);
         statsCard.addView(statsBadges, match());
         statsTitle = smallLabel(statsCard, "");
         updateStats();
@@ -343,7 +355,14 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
         techInfo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         techInfo.setGravity(Gravity.CENTER);
         techInfo.setPadding(0, dp(6), 0, 0);
-        techInfo.setText(techText());
+        techInfo.setText(techText() + "\n(gedrückt halten für alle Sensoren)");
+        techInfo.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                showSensorList();
+                return true;
+            }
+        });
         root.addView(techInfo, match());
 
         updateButton = new TextView(this);
@@ -582,7 +601,7 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
             return;
         }
         if (now < detectedUntil) return;
-        if (e.sensor.getType() != android.hardware.Sensor.TYPE_ACCELEROMETER) return;
+        if (!ShakeDetector.isAccelerometer(e.sensor)) return;
         int target = Math.round(testDetector.progress() * 100);
         int cur = shakeMeter.getProgress();
         // schnell hoch, langsam runter – damit man es gut sieht
@@ -651,11 +670,32 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
 
     private String techText() {
         if (sensorManager == null) return "";
-        boolean wake = sensorManager.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER, true) != null;
+        boolean wake = ShakeDetector.findWakeupAccelerometer(sensorManager) != null;
         android.hardware.Sensor prox = sensorManager.getDefaultSensor(android.hardware.Sensor.TYPE_PROXIMITY);
         return "Technik: " + (wake ? "Spar-Sensor ✓" : "Standard-Sensor (braucht mehr Akku)")
                 + "  ·  Taschen-Sensor: " + (prox != null ? prox.getName() : "keiner")
                 + "  ·  " + Build.MANUFACTURER + " " + Build.MODEL;
+    }
+
+    private void showSensorList() {
+        if (sensorManager == null) return;
+        StringBuilder sb = new StringBuilder();
+        for (android.hardware.Sensor x : sensorManager.getSensorList(android.hardware.Sensor.TYPE_ALL)) {
+            sb.append(x.isWakeUpSensor() ? "⏰ " : "• ")
+              .append(x.getName()).append(" (Typ ").append(x.getType())
+              .append(x.getFifoMaxEventCount() > 0 ? ", FIFO " + x.getFifoMaxEventCount() : "")
+              .append(")\n");
+        }
+        sb.append("\n⏰ = kann das Handy wecken (spart Akku)");
+        TextView tv = new TextView(this);
+        tv.setText(sb.toString());
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tv.setTextIsSelectable(true);
+        tv.setPadding(dp(20), dp(12), dp(20), dp(12));
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(tv);
+        new AlertDialog.Builder(this).setTitle("Sensoren (" + Build.MODEL + ")")
+                .setView(sv).setPositiveButton("OK", null).show();
     }
 
     private TextView pillButton(String text, int bg, int fg) {

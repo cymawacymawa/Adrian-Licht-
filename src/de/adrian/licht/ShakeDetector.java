@@ -66,6 +66,30 @@ final class ShakeDetector {
         if (acc != null) sm.registerListener(l, acc, 33_333, 0);
     }
 
+    /**
+     * Sucht einen Beschleunigungssensor, der den Prozessor selbst wecken kann ("Wake-up").
+     * Manche Handys haben ihn nur als "unkalibrierte" Variante – die reicht fürs Schütteln auch,
+     * weil die Schwerkraft/Abweichung sowieso herausgerechnet wird.
+     */
+    static Sensor findWakeupAccelerometer(SensorManager sm) {
+        if (sm == null) return null;
+        Sensor s = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER, true);
+        if (s != null) return s;
+        for (Sensor c : sm.getSensorList(Sensor.TYPE_ACCELEROMETER)) if (c.isWakeUpSensor()) return c;
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            s = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER_UNCALIBRATED, true);
+            if (s != null) return s;
+            for (Sensor c : sm.getSensorList(Sensor.TYPE_ACCELEROMETER_UNCALIBRATED)) if (c.isWakeUpSensor()) return c;
+        }
+        return null;
+    }
+
+    static boolean isAccelerometer(Sensor s) {
+        int t = s.getType();
+        return t == Sensor.TYPE_ACCELEROMETER
+                || (android.os.Build.VERSION.SDK_INT >= 26 && t == Sensor.TYPE_ACCELEROMETER_UNCALIBRATED);
+    }
+
     /** Verarbeitet ein Sensor-Ereignis. @return true, wenn ein Schütteln erkannt wurde. */
     boolean onEvent(SensorEvent e) {
         long t = e.timestamp / 1_000_000L;   // Messzeitpunkt, nicht Ankunftszeit
@@ -73,7 +97,7 @@ final class ShakeDetector {
             onGravity(e.values[0], e.values[1], e.values[2], t);
             return false;
         }
-        if (e.sensor.getType() != Sensor.TYPE_ACCELEROMETER) return false;
+        if (!isAccelerometer(e.sensor)) return false;
         return onSample(e.values[0], e.values[1], e.values[2], t);
     }
 
