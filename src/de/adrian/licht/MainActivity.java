@@ -40,6 +40,7 @@ public class MainActivity extends Activity {
     private CameraManager cameraManager;
     private TextView updateLink;
     private TextView updateButton;
+    private ChillVideo chillVideo;
     private Updater.Release pendingRelease;
     private boolean checking = false;
 
@@ -135,10 +136,41 @@ public class MainActivity extends Activity {
             @Override
             public void onCheckedChanged(CompoundButton b, boolean checked) {
                 Prefs.get(MainActivity.this).edit().putBoolean(Prefs.KEY_VIB, checked).commit();
+                View strength = ((ViewGroup) b.getParent()).getChildAt(((ViewGroup) b.getParent()).indexOfChild(b) + 2);
+                View label = ((ViewGroup) b.getParent()).getChildAt(((ViewGroup) b.getParent()).indexOfChild(b) + 1);
+                strength.setEnabled(checked);
+                label.setAlpha(checked ? 1f : 0.4f);
                 if (checked) Buzz.forTorch(MainActivity.this, true);
             }
         });
         card.addView(vibSwitch, match());
+
+        final TextView vibLabel = new TextView(this);
+        vibLabel.setTextColor(Color.parseColor("#C8CBEF"));
+        vibLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        vibLabel.setPadding(0, dp(14), 0, dp(4));
+        card.addView(vibLabel, match());
+
+        final SeekBar vibStrength = new SeekBar(this);
+        vibStrength.setMax(Prefs.VIB_LABELS.length - 1);
+        vibStrength.setProgress(Prefs.vibrationStrength(this));
+        vibLabel.setText("Vibrationsstärke: " + Prefs.VIB_LABELS[vibStrength.getProgress()]);
+        vibStrength.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                vibLabel.setText("Vibrationsstärke: " + Prefs.VIB_LABELS[p]);
+                if (fromUser) Prefs.get(MainActivity.this).edit().putInt(Prefs.KEY_VIB_STRENGTH, p).apply();
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override
+            public void onStopTrackingTouch(SeekBar s) {
+                Buzz.play(MainActivity.this, true, s.getProgress()); // zum Ausprobieren
+            }
+        });
+        card.addView(vibStrength, match());
+        boolean vibOn = Prefs.vibrationEnabled(this);
+        vibStrength.setEnabled(vibOn);
+        vibLabel.setAlpha(vibOn ? 1f : 0.4f);
 
         final TextView sensLabel = new TextView(this);
         sensLabel.setTextColor(Color.parseColor("#C8CBEF"));
@@ -162,6 +194,17 @@ public class MainActivity extends Activity {
         card.addView(sens, match());
 
         root.addView(card, match());
+
+        TextView chillTitle = new TextView(this);
+        chillTitle.setText("😎  Chill-Ecke");
+        chillTitle.setTextColor(Color.WHITE);
+        chillTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        chillTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        chillTitle.setPadding(dp(4), dp(32), 0, dp(12));
+        root.addView(chillTitle, match());
+
+        chillVideo = new ChillVideo(this);
+        root.addView(chillVideo, match());
 
         status = new TextView(this);
         status.setTextColor(Color.parseColor("#8085B5"));
@@ -364,6 +407,7 @@ public class MainActivity extends Activity {
             cameraManager.registerTorchCallback(torchCallback, new Handler(Looper.getMainLooper()));
         }
         updateButton();
+        if (chillVideo != null) chillVideo.resume();
         if (pendingRelease != null && (Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls())) {
             startInstall(pendingRelease);
         }
@@ -372,6 +416,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         if (cameraManager != null) cameraManager.unregisterTorchCallback(torchCallback);
+        if (chillVideo != null) chillVideo.pause();
         super.onPause();
     }
 

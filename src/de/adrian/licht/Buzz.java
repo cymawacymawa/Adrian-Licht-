@@ -13,8 +13,18 @@ final class Buzz {
 
     private Buzz() {}
 
+    /** Stärke 0..4: Amplitude und Länge wachsen mit. */
+    private static final int[] AMPLITUDE = {50, 100, 160, 215, 255};
+    private static final float[] LENGTH = {0.5f, 0.75f, 1f, 1.3f, 1.7f};
+
     static void forTorch(Context ctx, boolean on) {
         if (!Prefs.vibrationEnabled(ctx)) return;
+        play(ctx, on, Prefs.vibrationStrength(ctx));
+    }
+
+    /** Spielt das Muster mit einer bestimmten Stärke (auch zum Ausprobieren). */
+    static void play(Context ctx, boolean on, int strength) {
+        strength = Math.max(0, Math.min(AMPLITUDE.length - 1, strength));
         Vibrator v;
         if (Build.VERSION.SDK_INT >= 31) {
             VibratorManager vm = (VibratorManager) ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
@@ -23,10 +33,15 @@ final class Buzz {
             v = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
         }
         if (v == null || !v.hasVibrator()) return;
-        long[] pattern = on ? PATTERN_ON : PATTERN_OFF;
+        long[] base = on ? PATTERN_ON : PATTERN_OFF;
+        long[] pattern = new long[base.length];
+        for (int i = 0; i < base.length; i++) {
+            // Vibrationen (ungerade Stellen) werden länger/kürzer, Pausen bleiben gleich
+            pattern[i] = (i % 2 == 1) ? Math.round(base[i] * LENGTH[strength]) : base[i];
+        }
         if (Build.VERSION.SDK_INT >= 26) {
             int[] amps = new int[pattern.length];
-            for (int i = 1; i < amps.length; i += 2) amps[i] = 255; // volle Stärke
+            for (int i = 1; i < amps.length; i += 2) amps[i] = AMPLITUDE[strength];
             if (v.hasAmplitudeControl()) v.vibrate(VibrationEffect.createWaveform(pattern, amps, -1));
             else v.vibrate(VibrationEffect.createWaveform(pattern, -1));
         } else {
