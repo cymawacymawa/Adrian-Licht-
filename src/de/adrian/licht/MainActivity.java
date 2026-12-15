@@ -188,25 +188,6 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
         wp.topMargin = dp(20);
         root.addView(bgWarning, wp);
 
-        if (isSamsung()) {
-            LinearLayout samsungCard = section(root, "📱  Tipp für Samsung");
-            hint(samsungCard, "Samsung schickt Apps gern „schlafen“. Damit Schütteln immer klappt:\n"
-                    + "Einstellungen → Akku → Hintergrundnutzungslimits → „Nie schlafende Apps“ → "
-                    + "Adrian Licht hinzufügen.\n\n"
-                    + "Und: Einstellungen → Apps → Adrian Licht → Akku → „Nicht eingeschränkt“.");
-            TextView open = pillButton("App-Einstellungen öffnen", Color.parseColor("#4C5BD4"), Color.WHITE);
-            open.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    openAppSettings();
-                }
-            });
-            LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            op.topMargin = dp(10);
-            samsungCard.addView(open, op);
-        }
-
         // ================= Abschnitt: Schütteln =================
         LinearLayout shakeCard = section(root, "👋  Schütteln");
         addSwitch(shakeCard, "Schütteln aktiv", Prefs.shakeEnabled(this), new CompoundButton.OnCheckedChangeListener() {
@@ -397,6 +378,26 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
         resetUpdateLink();
         root.addView(updateLink, match());
         if (!Updater.isConfigured()) updateButton.setVisibility(View.GONE);
+
+        // Samsung-Tipps ganz unten
+        if (isSamsung()) {
+            LinearLayout samsungCard = section(root, "📱  Tipp für Samsung");
+            hint(samsungCard, "Samsung schickt Apps gern „schlafen“. Damit Schütteln immer klappt:\n"
+                    + "Einstellungen → Akku → Hintergrundnutzungslimits → „Nie schlafende Apps“ → "
+                    + "Adrian Licht hinzufügen.\n\n"
+                    + "Und: Einstellungen → Apps → Adrian Licht → Akku → „Nicht eingeschränkt“.");
+            TextView open = pillButton("App-Einstellungen öffnen", Color.parseColor("#4C5BD4"), Color.WHITE);
+            open.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    openAppSettings();
+                }
+            });
+            LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            op.topMargin = dp(10);
+            samsungCard.addView(open, op);
+        }
 
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.setFillViewport(true);
