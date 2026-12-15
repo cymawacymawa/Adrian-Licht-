@@ -22,6 +22,10 @@ final class Prefs {
     static final String KEY_BATTERY = "battery_guard";
     static final int BATTERY_LIMIT = 15;
     static final String KEY_SCREEN_OFF = "work_screen_off";
+    static final String KEY_SMART_SLEEP = "smart_sleep";
+    static final String KEY_SLEEP_MS = "sleep_ms_total";
+    static final String KEY_WAKE_COUNT = "sleep_wake_count";
+    static final String KEY_WAKE_BY = "sleep_last_wake_by";
 
     // Sound
     static final String KEY_SOUND = "sound_enabled";
@@ -67,6 +71,10 @@ final class Prefs {
     /** Auch bei ausgeschaltetem Bildschirm reagieren? (aus = Spar-Modus) */
     static boolean workScreenOff(Context ctx) {
         return get(ctx).getBoolean(KEY_SCREEN_OFF, true);
+    }
+
+    static boolean smartSleep(Context ctx) {
+        return get(ctx).getBoolean(KEY_SMART_SLEEP, false);
     }
 
     static boolean batteryGuard(Context ctx) {

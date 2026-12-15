@@ -49,12 +49,14 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
     private TextView statsCount, statsNext, statsBadges, statsTitle;
     private LinearLayout bgWarning;
     private TextView techInfo;
+    private TextView sleepInfo;
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener prefWatch =
             new android.content.SharedPreferences.OnSharedPreferenceChangeListener() {
         @Override
         public void onSharedPreferenceChanged(android.content.SharedPreferences sp, String key) {
             if (Prefs.KEY_COUNT.equals(key)) updateStats();
             if ("service_state".equals(key)) updateStatus();
+            if (key != null && key.startsWith("sleep_")) updateSleepInfo();
         }
     };
     private Updater.Release pendingRelease;
@@ -198,6 +200,7 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
                 else ShakeService.stop(MainActivity.this);
                 updateStatus();
                 updateBackgroundWarning();
+        updateSleepInfo();
             }
         });
         addSlider(shakeCard, Prefs.THRESHOLDS.length - 1, Prefs.sensitivity(this), new SliderListener() {
@@ -236,6 +239,23 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
             }
         });
         boolean sparSensor = ShakeDetector.findWakeupAccelerometer(sensorManager) != null;
+        final SleepGuard probe = new SleepGuard(sensorManager, null);
+        if (!sparSensor && probe.available()) {
+            addSwitch(shakeCard, "Schlaf-Modus (Test) 😴", Prefs.smartSleep(this), new CompoundButton.OnCheckedChangeListener() {
+                @Override
+                public void onCheckedChanged(CompoundButton b, boolean checked) {
+                    Prefs.get(MainActivity.this).edit().putBoolean(Prefs.KEY_SMART_SLEEP, checked).apply();
+                    updateSleepInfo();
+                }
+            });
+            hint(shakeCard, "Liegt das Handy " + (SleepGuard.STILL_MS / 60_000) + " Minuten still (Bildschirm aus), "
+                    + "darf es schlafen und spart Akku. Hochnehmen oder Kippen weckt die App wieder. "
+                    + "Nach langem Stillliegen klappt Schütteln evtl. erst beim zweiten Mal.");
+            sleepInfo = smallLabel(shakeCard, "");
+            sleepInfo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            sleepInfo.setTextColor(Color.parseColor("#9FA4D6"));
+            updateSleepInfo();
+        }
         hint(shakeCard, sparSensor
                 ? "Dein Handy hat einen Spar-Sensor – das kostet bei Bildschirm aus nur wenig Akku."
                 : "Ausschalten spart deutlich Akku: Dann reagiert die App nur, wenn der Bildschirm an ist "
@@ -649,6 +669,25 @@ public class MainActivity extends Activity implements android.hardware.SensorEve
     }
 
     // ---------- Hintergrund / Technik ----------
+
+    private void updateSleepInfo() {
+        if (sleepInfo == null) return;
+        if (!Prefs.smartSleep(this)) {
+            sleepInfo.setVisibility(View.GONE);
+            return;
+        }
+        sleepInfo.setVisibility(View.VISIBLE);
+        android.content.SharedPreferences sp = Prefs.get(this);
+        long min = sp.getLong(Prefs.KEY_SLEEP_MS, 0) / 60_000;
+        int wakes = sp.getInt(Prefs.KEY_WAKE_COUNT, 0);
+        String by = sp.getString(Prefs.KEY_WAKE_BY, "");
+        String time = min >= 60 ? (min / 60) + " Std " + (min % 60) + " Min" : min + " Min";
+        sleepInfo.setText(wakes == 0
+                ? "😴 Noch nicht geschlafen – leg das Handy mal " + (SleepGuard.STILL_MS / 60_000)
+                  + " Minuten mit Bildschirm aus hin."
+                : "😴 Geschlafen: " + time + "  ·  " + wakes + "× aufgewacht"
+                  + (by.isEmpty() ? "" : "\nZuletzt geweckt durch: " + by));
+    }
 
     private boolean isSamsung() {
         return "samsung".equalsIgnoreCase(Build.MANUFACTURER);

@@ -45,6 +45,11 @@ public class ShakeService extends Service implements SensorEventListener,
     static final int BATCH_US = 250_000;
     private boolean usingWakeupSensor = false;
 
+    // Schlaf-Modus
+    private SleepGuard sleepGuard;
+    private boolean sleeping = false;
+    private long sleepStart = 0;
+
     // Taschen-Schutz: Annäherungssensor wird nur kurz eingeschaltet, wenn geschüttelt wurde
     private Sensor proximity;
     private boolean proxPending = false;
@@ -74,6 +79,7 @@ public class ShakeService extends Service implements SensorEventListener,
             boolean on = Intent.ACTION_SCREEN_ON.equals(i.getAction());
             if (on != screenOn) {
                 screenOn = on;
+                if (on) wakeUp("Bildschirm");
                 applyState();
             }
         }
@@ -107,8 +113,12 @@ public class ShakeService extends Service implements SensorEventListener,
     private final CameraManager.TorchCallback torchWatch = new CameraManager.TorchCallback() {
         @Override
         public void onTorchModeChanged(String cameraId, boolean enabled) {
-            if (enabled) scheduleAutoOff();
-            else handler.removeCallbacks(autoOff);
+            if (enabled) {
+                scheduleAutoOff();
+                wakeUp("Taschenlampe");
+            } else {
+                handler.removeCallbacks(autoOff);
+            }
             updateWakeLock();
         }
     };
@@ -201,6 +211,21 @@ public class ShakeService extends Service implements SensorEventListener,
             acc = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
             if (acc != null) sensorManager.registerListener(this, acc, SAMPLE_US, 0);
         }
+        if (sleepGuard == null) {
+            sleepGuard = new SleepGuard(sensorManager, new SleepGuard.Callback() {
+                @Override
+                public void onWake(final String byWhom) {
+                    handler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            wakeUp(byWhom);
+                        }
+                    });
+                    // sofort wach bleiben, bis der Handler dran ist
+                    if (wakeLock != null) wakeLock.acquire();
+                }
+            });
+        }
         proximity = sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY, true);
         if (proximity == null) proximity = sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY);
         sensing = true;
@@ -215,6 +240,8 @@ public class ShakeService extends Service implements SensorEventListener,
         }
         proxPending = false;
         handler.removeCallbacks(proxTimeout);
+        if (sleeping) wakeUp("Stopp");
+        if (sleepGuard != null) sleepGuard.disarm();
         sensing = false;
         updateWakeLock();
     }
@@ -225,7 +252,7 @@ public class ShakeService extends Service implements SensorEventListener,
      *  - die Taschenlampe ist an (damit der Auto-Aus-Timer pünktlich ist; die Lampe braucht eh viel mehr Strom).
      */
     private void updateWakeLock() {
-        boolean need = (sensing && !usingWakeupSensor) || Torch.isOn();
+        boolean need = (sensing && !usingWakeupSensor && !sleeping) || Torch.isOn();
         if (wakeLock == null) {
             PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AdrianLicht:shake");
@@ -350,7 +377,51 @@ public class ShakeService extends Service implements SensorEventListener,
 
     @Override
     public void onSensorChanged(SensorEvent e) {
+        if (ShakeDetector.isAccelerometer(e.sensor) && sleepGuard != null) {
+            sleepGuard.onAccel(e.values[0], e.values[1], e.values[2]);
+            if (sleeping) {
+                // Prozessor ist gerade aus anderem Grund wach (z.B. Benachrichtigung):
+                // nur ganz aufwachen, wenn das Handy wirklich bewegt wurde.
+                if (sleepGuard.movedWithin(1000)) wakeUp("Bewegung");
+            } else {
+                maybeSleep();
+            }
+        }
         if (detector.onEvent(e)) onShake();
+    }
+
+    // ---------- Schlaf-Modus ----------
+
+    private boolean sleepAllowed() {
+        return Prefs.smartSleep(this) && sensing && !usingWakeupSensor && !screenOn
+                && !Torch.isOn() && sleepGuard != null && sleepGuard.available();
+    }
+
+    private void maybeSleep() {
+        if (sleeping || !sleepAllowed() || !sleepGuard.isStill()) return;
+        sleepGuard.arm();
+        sleeping = true;
+        sleepStart = SystemClock.elapsedRealtime();
+        updateWakeLock();   // Prozessor darf jetzt schlafen
+    }
+
+    private void wakeUp(String byWhom) {
+        if (sleepGuard != null) {
+            sleepGuard.disarm();
+            sleepGuard.noteMotion();
+        }
+        if (!sleeping) {
+            updateWakeLock();
+            return;
+        }
+        sleeping = false;
+        updateWakeLock();
+        long slept = SystemClock.elapsedRealtime() - sleepStart;
+        android.content.SharedPreferences sp = Prefs.get(this);
+        sp.edit().putLong(Prefs.KEY_SLEEP_MS, sp.getLong(Prefs.KEY_SLEEP_MS, 0) + slept)
+                .putInt(Prefs.KEY_WAKE_COUNT, sp.getInt(Prefs.KEY_WAKE_COUNT, 0) + 1)
+                .putString(Prefs.KEY_WAKE_BY, byWhom)
+                .apply();
     }
 
     @Override
@@ -362,6 +433,8 @@ public class ShakeService extends Service implements SensorEventListener,
             detector.setThreshold(Prefs.THRESHOLDS[Prefs.sensitivity(this)]);
         } else if (Prefs.KEY_BATTERY.equals(key) || Prefs.KEY_SCREEN_OFF.equals(key)) {
             applyState();
+        } else if (Prefs.KEY_SMART_SLEEP.equals(key)) {
+            if (!Prefs.smartSleep(this)) wakeUp("Einstellung");
         } else if (Prefs.KEY_AUTO_OFF.equals(key)) {
             scheduleAutoOff();
         }
