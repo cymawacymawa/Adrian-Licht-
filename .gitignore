@@ -3,3 +3,4 @@ build/
 *.keystore
 *.jks
 *.idsig
+res/drawable-nodpi/adrian.jpg

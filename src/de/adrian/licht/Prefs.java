@@ -9,10 +9,14 @@ final class Prefs {
     static final String KEY_SENS = "sensitivity";
     static final String KEY_VIB = "vibration_enabled";
     static final String KEY_VIB_STRENGTH = "vibration_strength";
-    static final String[] VIB_LABELS = {"Ganz sanft", "Sanft", "Mittel", "Stark", "Maximal"};
+    static final String[] VIB_LABELS = {"Sanft", "Mittel", "Stark", "Sehr stark", "Maximal", "Extrem 💥"};
+    static final int DEFAULT_VIB = 4;
     static final int DEFAULT_SENS = 2;
-    /** Schwellwert in g, Index = Empfindlichkeit (0 = schwer, 4 = sehr leicht). */
-    static final float[] THRESHOLDS = {3.4f, 3.0f, 2.6f, 2.2f, 1.9f};
+    /**
+     * Mindest-Beschleunigung pro Schüttel-Ausschlag in m/s² (ohne Schwerkraft),
+     * Index = Empfindlichkeit (0 = schwer, 4 = sehr leicht).
+     */
+    static final float[] THRESHOLDS = {20f, 16.5f, 14f, 12.5f, 11.5f};
     static final String[] SENS_LABELS = {"Sehr fest", "Fest", "Normal", "Leicht", "Sehr leicht"};
 
     private Prefs() {}
@@ -30,7 +34,7 @@ final class Prefs {
     }
 
     static int vibrationStrength(Context ctx) {
-        return Math.max(0, Math.min(VIB_LABELS.length - 1, get(ctx).getInt(KEY_VIB_STRENGTH, 3)));
+        return Math.max(0, Math.min(VIB_LABELS.length - 1, get(ctx).getInt(KEY_VIB_STRENGTH, DEFAULT_VIB)));
     }
 
     static int sensitivity(Context ctx) {

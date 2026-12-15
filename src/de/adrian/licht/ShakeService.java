@@ -29,10 +29,7 @@ public class ShakeService extends Service implements SensorEventListener,
 
     private SensorManager sensorManager;
     private PowerManager.WakeLock wakeLock;
-    private float threshold;
-    private long lastPeak = 0;
-    private int peaks = 0;
-    private long lastToggle = 0;
+    private ShakeDetector detector;
 
     private static final String UPDATE_CHANNEL = "updates";
     private static final int UPDATE_NOTIF_ID = 2;
@@ -72,7 +69,7 @@ public class ShakeService extends Service implements SensorEventListener,
     public void onCreate() {
         super.onCreate();
         Torch.init(this);
-        threshold = Prefs.THRESHOLDS[Prefs.sensitivity(this)];
+        detector = new ShakeDetector(Prefs.THRESHOLDS[Prefs.sensitivity(this)]);
         Prefs.get(this).registerOnSharedPreferenceChangeListener(this);
         if (Updater.isConfigured()) handler.postDelayed(updateCheck, 60_000);
     }
@@ -111,7 +108,7 @@ public class ShakeService extends Service implements SensorEventListener,
             sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
             Sensor acc = sensorManager != null ? sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) : null;
             if (acc != null) {
-                sensorManager.registerListener(this, acc, SensorManager.SENSOR_DELAY_GAME);
+                sensorManager.registerListener(this, acc, SensorManager.SENSOR_DELAY_GAME /* ~50 Messungen pro Sekunde */);
             }
         }
         if (wakeLock == null) {
@@ -147,22 +144,7 @@ public class ShakeService extends Service implements SensorEventListener,
 
     @Override
     public void onSensorChanged(SensorEvent e) {
-        float gx = e.values[0] / SensorManager.GRAVITY_EARTH;
-        float gy = e.values[1] / SensorManager.GRAVITY_EARTH;
-        float gz = e.values[2] / SensorManager.GRAVITY_EARTH;
-        double g = Math.sqrt(gx * gx + gy * gy + gz * gz);
-        if (g < threshold) return;
-
-        long now = SystemClock.elapsedRealtime();
-        if (now - lastPeak < 120) return;          // derselbe Ausschlag
-        if (now - lastPeak > 900) peaks = 0;       // zu lange her -> neu zählen
-        lastPeak = now;
-        peaks++;
-
-        // Zwei kräftige Ausschläge kurz nacheinander = Schütteln
-        if (peaks >= 2 && now - lastToggle > 1300) {
-            lastToggle = now;
-            peaks = 0;
+        if (detector.onSample(e.values[0], e.values[1], e.values[2], SystemClock.elapsedRealtime())) {
             if (Torch.toggle(this)) Buzz.forTorch(this, Torch.isOn());
         }
     }
@@ -173,7 +155,7 @@ public class ShakeService extends Service implements SensorEventListener,
     @Override
     public void onSharedPreferenceChanged(SharedPreferences sp, String key) {
         if (Prefs.KEY_SENS.equals(key)) {
-            threshold = Prefs.THRESHOLDS[Prefs.sensitivity(this)];
+            detector.setThreshold(Prefs.THRESHOLDS[Prefs.sensitivity(this)]);
         }
     }
 

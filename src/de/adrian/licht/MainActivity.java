@@ -78,8 +78,38 @@ public class MainActivity extends Activity {
         sub.setTextColor(Color.parseColor("#A0A4D0"));
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         sub.setGravity(Gravity.CENTER);
-        sub.setPadding(0, dp(6), 0, dp(36));
+        sub.setPadding(0, dp(6), 0, dp(22));
         root.addView(sub, wrap());
+
+        // Kleines rundes Bild von Adrian mit gelbem Ring
+        android.widget.FrameLayout ring = new android.widget.FrameLayout(this);
+        GradientDrawable ringBg = new GradientDrawable();
+        ringBg.setShape(GradientDrawable.OVAL);
+        ringBg.setColor(YELLOW);
+        ring.setBackground(ringBg);
+        ring.setPadding(dp(3), dp(3), dp(3), dp(3));
+        ring.setElevation(dp(4));
+        android.widget.ImageView photo = new android.widget.ImageView(this);
+        photo.setImageResource(R.drawable.adrian);
+        photo.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+        photo.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setOval(0, 0, view.getWidth(), view.getHeight());
+            }
+        });
+        photo.setClipToOutline(true);
+        ring.addView(photo, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(ring, new LinearLayout.LayoutParams(dp(76), dp(76)));
+
+        TextView who = new TextView(this);
+        who.setText("Das ist Adrian 👋");
+        who.setTextColor(Color.WHITE);
+        who.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        who.setGravity(Gravity.CENTER);
+        who.setPadding(0, dp(8), 0, dp(28));
+        root.addView(who, wrap());
 
         bigButton = new TextView(this);
         bigButton.setGravity(Gravity.CENTER);

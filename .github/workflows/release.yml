@@ -24,6 +24,7 @@ jobs:
         env:
           KEYSTORE_PASSPHRASE: ${{ secrets.KEYSTORE_PASSPHRASE }}
         run: |
+          mkdir -p res/drawable-nodpi
           if [ -z "$KEYSTORE_PASSPHRASE" ]; then
             echo "::warning::Secret KEYSTORE_PASSPHRASE fehlt noch – es wird keine APK gebaut."
             echo "ok=false" >> "$GITHUB_OUTPUT"
@@ -31,6 +32,8 @@ jobs:
           fi
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 300000 -in release.keystore.enc \
             -out release.keystore -pass env:KEYSTORE_PASSPHRASE
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 300000 -in private/adrian.jpg.enc \
+            -out res/drawable-nodpi/adrian.jpg -pass env:KEYSTORE_PASSPHRASE
           echo "ok=true" >> "$GITHUB_OUTPUT"
 
       - name: Android SDK einrichten
